@@ -134,6 +134,18 @@ values never need quoting; use `["sh", "-c", "..."]` if you want one.
 **Screens.** `viewer_screen` takes a name as shown by `gdctl show` (GNOME) or
 `xrandr --listmonitors`. virt-viewer only reads this choice from its own settings, so
 virtty sets `monitor-mapping` for the VM in `~/.config/virt-viewer/settings`.
+A `[[vm]]` rule can set `viewer_screen` too, and `""` there means a normal window:
+
+```toml
+[[vm]]
+match = "db*"
+viewer_screen = "DP-2"
+```
+
+**Before the viewer.** `before_viewer` is a command, written as a list like `run`, that
+virtty runs each time before it opens the viewer. It can use every placeholder except
+`{ip}`. The example config uses it to let virt-viewer capture keyboard shortcuts in GNOME
+without asking. If the command fails, virtty says so and opens the viewer anyway.
 
 **`HostKeyAlias={name}`** makes SSH remember each VM's host key by name. You are asked to
 accept it once, and a new IP address causes no warnings later.
