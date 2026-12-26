@@ -69,6 +69,10 @@ terminal.
 | `R` | Look up the IP again |
 | `/` `?` `q` | Filter / help / quit |
 
+A click selects a VM, a double click does the same as Enter, and the wheel moves. Dialogs
+ignore the mouse, so a stray click cannot force off a VM. While another program has the
+terminal, virtty lets go of the mouse.
+
 Interface rules:
 
 - Nothing blocks the screen. Starting a VM or finding an IP shows progress in its row.
@@ -242,6 +246,7 @@ src/
   config.rs     load and validate the config
   libvirt.rs    everything that talks to libvirt
   ip.rs         address lookup
+  mouse.rs      asking the terminal for clicks
   screen.rs     which screen the viewer opens on
   external.rs   running the viewer, the console and other programs
   action.rs     user-defined actions and their placeholders

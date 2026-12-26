@@ -6,7 +6,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use ratatui::{
+    crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind},
+    layout::{Position, Rect},
+};
 
 use crate::{
     action,
@@ -35,6 +38,17 @@ const SCAN_TIMES: [Duration; 3] = [
     Duration::from_secs(20),
     Duration::from_secs(50),
 ];
+
+/// The longest time between the two clicks of a double click.
+const DOUBLE_CLICK: Duration = Duration::from_millis(400);
+
+/// Where the VMs were last drawn, to know what a click is on.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Rows {
+    pub area: Rect,
+    /// How many VMs are scrolled out above the area.
+    pub offset: usize,
+}
 
 /// Something for the main loop to carry out.
 #[derive(Debug, PartialEq, Eq)]
@@ -130,6 +144,9 @@ pub struct App {
     addresses: HashMap<String, Found>,
     running: HashMap<String, Running>,
     now: Instant,
+    pub rows: Rows,
+    /// The VM that was clicked last, and when.
+    last_click: Option<(String, Instant)>,
     pending: HashMap<String, Pending>,
     vms: Vec<Vm>,
     /// UUID, so that the selection follows a VM when the list is re-sorted.
@@ -153,6 +170,8 @@ impl App {
             addresses: HashMap::new(),
             running: HashMap::new(),
             now: Instant::now(),
+            rows: Rows::default(),
+            last_click: None,
             pending: HashMap::new(),
             vms: Vec::new(),
             selected: None,
@@ -516,6 +535,39 @@ impl App {
             .iter()
             .find(|(_, action)| action.key == Some(key))?;
         self.choose(&id.clone())
+    }
+
+    /// A click selects a VM, a double click is like Enter, and the wheel moves.
+    pub fn on_mouse(&mut self, mouse: MouseEvent, now: Instant) -> Option<Effect> {
+        // Questions are answered on purpose, with the keyboard.
+        if self.help || self.dialog.is_some() {
+            return None;
+        }
+        match mouse.kind {
+            MouseEventKind::ScrollUp => self.move_selection(-1),
+            MouseEventKind::ScrollDown => self.move_selection(1),
+            MouseEventKind::Down(MouseButton::Left) => {
+                let last = self.last_click.take();
+                let position = Position::new(mouse.column, mouse.row);
+                if !self.rows.area.contains(position) {
+                    return None;
+                }
+                let index = self.rows.offset + usize::from(mouse.row - self.rows.area.y);
+                let uuid = self.visible().get(index)?.uuid.clone();
+                self.message = None;
+                self.selected = Some(uuid.clone());
+                // Both clicks must hit the same VM, even if the list changed in between.
+                if last.is_some_and(|(vm, time)| {
+                    vm == uuid && now.saturating_duration_since(time) <= DOUBLE_CLICK
+                }) {
+                    self.filtering = false;
+                    return self.enter();
+                }
+                self.last_click = Some((uuid, now));
+            }
+            _ => {}
+        }
+        None
     }
 
     pub fn on_key(&mut self, key: KeyEvent) -> Option<Effect> {
@@ -1071,6 +1123,88 @@ pub mod tests {
         app.on_update(Update::Vms(vec![vm("db", State::ShutOff)]));
         app.on_update(Update::Vms(vec![db.clone()]));
         assert_eq!(app.address(&db), None);
+    }
+
+    /// An app whose list starts at row 3, with `offset` VMs scrolled out.
+    fn clickable(offset: usize) -> App {
+        let mut app = app_with(ACTIONS);
+        app.rows = Rows {
+            area: Rect::new(1, 3, 40, 5),
+            offset,
+        };
+        app
+    }
+
+    fn mouse(app: &mut App, kind: MouseEventKind, row: u16, now: Instant) -> Option<Effect> {
+        let event = MouseEvent {
+            kind,
+            column: 5,
+            row,
+            modifiers: KeyModifiers::NONE,
+        };
+        app.on_mouse(event, now)
+    }
+
+    fn click(app: &mut App, row: u16, now: Instant) -> Option<Effect> {
+        mouse(app, MouseEventKind::Down(MouseButton::Left), row, now)
+    }
+
+    #[test]
+    fn a_click_selects() {
+        let mut app = clickable(0);
+        let now = Instant::now();
+        assert_eq!(click(&mut app, 5, now), None);
+        assert_eq!(selected(&app), "old");
+        // The header, and below the last VM.
+        assert_eq!(click(&mut app, 2, now), None);
+        assert_eq!(click(&mut app, 6, now), None);
+        assert_eq!(selected(&app), "old");
+
+        let mut scrolled = clickable(1);
+        click(&mut scrolled, 3, now);
+        assert_eq!(selected(&scrolled), "web");
+    }
+
+    #[test]
+    fn a_double_click_is_like_enter() {
+        let mut app = clickable(0);
+        let now = Instant::now();
+        let soon = now + Duration::from_millis(200);
+        click(&mut app, 5, now);
+        let start = Effect::Operate(Operation::Start, target("old"));
+        assert_eq!(click(&mut app, 5, soon), Some(start));
+        assert_eq!(click(&mut app, 5, soon), None, "a third click starts over");
+
+        click(&mut app, 3, now);
+        assert!(matches!(
+            click(&mut app, 3, soon),
+            Some(Effect::Wait { .. })
+        ));
+    }
+
+    #[test]
+    fn slow_clicks_and_clicks_on_two_vms_are_no_double_click() {
+        let mut app = clickable(0);
+        let now = Instant::now();
+        click(&mut app, 5, now);
+        assert_eq!(click(&mut app, 5, now + Duration::from_secs(1)), None);
+        assert_eq!(click(&mut app, 3, now + Duration::from_secs(1)), None);
+        // The list was re-sorted, so another VM is under the pointer now.
+        app.on_update(Update::Vms(vec![vm("aa", State::Running)]));
+        assert_eq!(click(&mut app, 3, now + Duration::from_secs(1)), None);
+    }
+
+    #[test]
+    fn the_wheel_moves_and_dialogs_ignore_the_mouse() {
+        let mut app = clickable(0);
+        let now = Instant::now();
+        mouse(&mut app, MouseEventKind::ScrollDown, 3, now);
+        assert_eq!(selected(&app), "web");
+        press(&mut app, "X");
+        click(&mut app, 3, now);
+        assert_eq!(click(&mut app, 3, now), None);
+        assert_eq!(selected(&app), "web");
+        assert!(app.dialog.is_some());
     }
 
     #[test]

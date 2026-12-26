@@ -4,6 +4,7 @@ mod config;
 mod external;
 mod ip;
 mod libvirt;
+mod mouse;
 mod screen;
 mod ui;
 
@@ -25,6 +26,7 @@ use ratatui::crossterm::event::{self, Event, KeyEventKind};
 use app::{App, Effect};
 use config::{Config, Mode};
 use libvirt::Update;
+use mouse::Mouse;
 
 /// A terminal UI for everyday work with libvirt VMs.
 #[derive(Parser)]
@@ -72,6 +74,7 @@ fn main() -> Result<()> {
 
     // `ratatui::run` restores the terminal on return and on panic.
     ratatui::run(|terminal| {
+        let _mouse = Mouse::capture()?;
         let mut app = App::new(uri, config);
         while !app.quit && !interrupted.load(Ordering::Relaxed) {
             let mut effects = Vec::new();
@@ -79,12 +82,20 @@ fn main() -> Result<()> {
                 effects.extend(app.on_update(update));
             }
             effects.extend(app.on_tick(Instant::now()));
-            terminal.draw(|frame| ui::draw(frame, &app))?;
-            if event::poll(Duration::from_millis(100))?
-                && let Event::Key(key) = event::read()?
-                && key.kind == KeyEventKind::Press
-            {
-                effects.extend(app.on_key(key));
+            let mut rows = app.rows;
+            terminal.draw(|frame| rows = ui::draw(frame, &app))?;
+            app.rows = rows;
+            let mut waiting = event::poll(Duration::from_millis(100))?;
+            // Take all that is there: redrawing for every turn of the wheel would lag behind.
+            while waiting && effects.is_empty() {
+                match event::read()? {
+                    Event::Key(key) if key.kind == KeyEventKind::Press => {
+                        effects.extend(app.on_key(key));
+                    }
+                    Event::Mouse(mouse) => effects.extend(app.on_mouse(mouse, Instant::now())),
+                    _ => {}
+                }
+                waiting = event::poll(Duration::ZERO)?;
             }
             for effect in effects {
                 match effect {

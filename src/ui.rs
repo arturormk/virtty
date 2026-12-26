@@ -9,7 +9,7 @@ use ratatui::{
 };
 
 use crate::{
-    app::{App, Connection, Dialog, Message, Pending},
+    app::{App, Connection, Dialog, Message, Pending, Rows},
     ip::Source,
     libvirt::{State, Vm},
 };
@@ -17,7 +17,8 @@ use crate::{
 /// Below this width the details pane is hidden.
 const WIDE: u16 = 80;
 
-pub fn draw(frame: &mut Frame, app: &App) {
+/// Returns where the VMs are, so that clicks can find them.
+pub fn draw(frame: &mut Frame, app: &App) -> Rows {
     let [header, body, message, keys] = Layout::vertical([
         Constraint::Length(1),
         Constraint::Min(0),
@@ -27,13 +28,13 @@ pub fn draw(frame: &mut Frame, app: &App) {
     .areas(frame.area());
 
     draw_header(frame, app, header);
-    if body.width >= WIDE {
+    let rows = if body.width >= WIDE {
         let [list, details] = Layout::horizontal([Constraint::Fill(1); 2]).areas(body);
-        draw_list(frame, app, list);
         draw_details(frame, app, details);
+        draw_list(frame, app, list)
     } else {
-        draw_list(frame, app, body);
-    }
+        draw_list(frame, app, body)
+    };
     draw_message(frame, app, message);
     draw_keys(frame, app, keys);
     if app.help {
@@ -55,6 +56,7 @@ pub fn draw(frame: &mut Frame, app: &App) {
         Some(Dialog::Menu(index)) => draw_menu(frame, app, *index),
         None => {}
     }
+    rows
 }
 
 fn draw_header(frame: &mut Frame, app: &App, area: Rect) {
@@ -86,13 +88,14 @@ fn is_stale(app: &App) -> bool {
     matches!(app.connection, Connection::Lost(_))
 }
 
-fn draw_list(frame: &mut Frame, app: &App, area: Rect) {
+fn draw_list(frame: &mut Frame, app: &App, area: Rect) -> Rows {
     let title = if app.filter.is_empty() {
         " VMs ".to_string()
     } else {
         format!(" VMs matching \"{}\" ", app.filter)
     };
     let block = Block::bordered().title(title);
+    let block_inner = block.inner(area);
     let visible = app.visible();
     if visible.is_empty() {
         let text = match app.connection {
@@ -102,7 +105,7 @@ fn draw_list(frame: &mut Frame, app: &App, area: Rect) {
             Connection::Connected => "No VM matches the filter",
         };
         frame.render_widget(Paragraph::new(text).dim().block(block), area);
-        return;
+        return Rows::default();
     }
 
     let rows = visible.iter().map(|vm| {
@@ -133,8 +136,19 @@ fn draw_list(frame: &mut Frame, app: &App, area: Rect) {
     if is_stale(app) {
         table = table.dim();
     }
-    let mut state = TableState::new().with_selected(app.selected_index());
+    // Everything inside the border, below the header.
+    let mut inner = block_inner;
+    inner.y += 1;
+    inner.height = inner.height.saturating_sub(1);
+    // Going on from the last offset keeps the list still when a visible VM is clicked.
+    let mut state = TableState::new()
+        .with_offset(app.rows.offset)
+        .with_selected(app.selected_index());
     frame.render_stateful_widget(table, area, &mut state);
+    Rows {
+        area: inner,
+        offset: state.offset(),
+    }
 }
 
 fn draw_details(frame: &mut Frame, app: &App, area: Rect) {
@@ -332,6 +346,7 @@ fn draw_help(frame: &mut Frame) {
  a           Your actions
  Enter       Start, or your default action
  R           Scan the network for its IP
+ Mouse       Click selects, double click = Enter
  /           Filter by name
  Esc         Clear the filter
  q  Ctrl-C   Quit
@@ -339,7 +354,7 @@ fn draw_help(frame: &mut Frame) {
  Press any key to close";
     let area = frame
         .area()
-        .centered(Constraint::Length(44), Constraint::Length(18));
+        .centered(Constraint::Length(50), Constraint::Length(19));
     frame.render_widget(Clear, area);
     frame.render_widget(
         Paragraph::new(text).block(Block::bordered().title(" Help ")),
@@ -359,7 +374,11 @@ mod tests {
 
     fn screen(app: &App, width: u16, height: u16) -> String {
         let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
-        terminal.draw(|frame| draw(frame, app)).unwrap();
+        terminal
+            .draw(|frame| {
+                draw(frame, app);
+            })
+            .unwrap();
         terminal.backend().to_string()
     }
 
@@ -376,6 +395,31 @@ mod tests {
         ] {
             assert!(screen.contains(text), "missing {text:?} in\n{screen}");
         }
+    }
+
+    #[test]
+    fn rows_are_where_the_vms_are_drawn() {
+        let mut app = app();
+        let mut terminal = Terminal::new(TestBackend::new(60, 7)).unwrap();
+        let mut draw_rows = |app: &App| {
+            let mut rows = Rows::default();
+            terminal.draw(|frame| rows = draw(frame, app)).unwrap();
+            let text = terminal.backend().to_string();
+            (rows, text)
+        };
+        // Room for one VM only.
+        let (rows, text) = draw_rows(&app);
+        assert_eq!((rows.area.height, rows.offset), (1, 0));
+        assert!(text.lines().nth(rows.area.y.into()).unwrap().contains("db"));
+        app.on_key(ratatui::crossterm::event::KeyCode::End.into());
+        let (rows, text) = draw_rows(&app);
+        assert_eq!(rows.offset, 2);
+        assert!(
+            text.lines()
+                .nth(rows.area.y.into())
+                .unwrap()
+                .contains("old")
+        );
     }
 
     #[test]

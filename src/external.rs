@@ -20,7 +20,7 @@ use ratatui::{
 use crate::{
     app::{Launch, Viewer},
     libvirt::{Target, Update},
-    screen,
+    mouse, screen,
 };
 
 /// Opens virt-viewer, which outlives virtty. If a preparation fails, the viewer still opens.
@@ -128,6 +128,7 @@ fn run_in_terminal(
 ) -> Result<()> {
     let program = command.get_program().to_string_lossy().into_owned();
     disable_raw_mode()?;
+    mouse::off()?;
     execute!(io::stdout(), LeaveAlternateScreen)?;
     terminal.show_cursor()?;
     println!("{intro}");
@@ -148,6 +149,7 @@ fn run_in_terminal(
 
     enable_raw_mode()?;
     execute!(io::stdout(), EnterAlternateScreen)?;
+    mouse::on()?;
     terminal.clear()?;
     result
 }

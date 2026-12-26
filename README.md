@@ -79,6 +79,9 @@ the `libvirt` group.
 | `/` | Filter by name |
 | `?` / `q` | Help / quit |
 
+With the mouse, a click selects a VM, a double click does the same as `Enter`, and the
+wheel moves the selection. To select text in the terminal, hold `Shift` while dragging.
+
 ## Configuration
 
 virtty works without a config file. To add your own actions, create
