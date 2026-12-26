@@ -1,0 +1,57 @@
+# Builds the packages and tries them on several distributions. Used by CI and releases.
+name: Packages
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    # An older system, so that the result also runs on systems with an older glibc.
+    container: debian:12
+    steps:
+      - name: Install build tools
+        run: |
+          apt-get update
+          apt-get install --yes build-essential ca-certificates curl libvirt-dev pkg-config
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      - uses: actions/checkout@v7
+      - run: ./quickstart.sh --packages
+      - name: Pack the plain executable
+        run: |
+          name="virtty-$(target/release/virtty --version | cut -d ' ' -f 2)-x86_64-linux"
+          mkdir "$name"
+          cp target/release/virtty config.example.toml README.md LICENSE "$name/"
+          tar -czf "target/packages/$name.tar.gz" "$name"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: packages
+          path: target/packages/*
+          if-no-files-found: error
+
+  try:
+    needs: build
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ["debian:12", "ubuntu:24.04", "ubuntu:26.04", "fedora:latest"]
+    container: ${{ matrix.image }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: packages
+      - name: Install
+        run: |
+          if command -v dnf; then
+            dnf install --assumeyes --setopt=install_weak_deps=False ./*.rpm
+          else
+            apt-get update
+            apt-get install --yes --no-install-recommends ./*.deb
+          fi
+      - run: virtty --version
+      - run: tar -xzf ./*.tar.gz && virtty --config virtty-*/config.example.toml --check-config

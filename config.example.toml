@@ -1,0 +1,50 @@
+# virtty configuration. Copy to ~/.config/virtty/config.toml and adjust.
+
+# uri = "qemu:///system"
+
+# The action that Enter runs on a running VM: the part after "actions." below.
+# On a VM that is shut off, Enter starts it.
+default_action = "ssh"
+
+# Open the viewer in full screen on this screen. Without it, the viewer opens in a window.
+# Your screens' names: "gdctl show" (GNOME) or "xrandr --listmonitors".
+# viewer_screen = "DP-1"
+
+# Runs before the viewer opens. This one lets virt-viewer capture keyboard shortcuts
+# in GNOME without asking.
+# before_viewer = ["busctl", "--user", "call",
+#     "org.freedesktop.impl.portal.PermissionStore",
+#     "/org/freedesktop/impl/portal/PermissionStore",
+#     "org.freedesktop.impl.portal.PermissionStore",
+#     "SetPermission", "sbssas",
+#     "gnome", "0", "shortcuts-inhibitor", "virt-viewer.desktop", "1", "GRANTED"]
+
+# Your own values, used below as {user}. Built in: {name} {uuid} {ip} {mac} {uri}
+[vars]
+user = "alice"
+
+[actions.ssh]
+label = "SSH"
+key = "h"
+run = ["ssh", "-o", "HostKeyAlias={name}", "{user}@{ip}"]
+wait_port = 22      # wait until the VM accepts SSH, so this works right after a start
+
+[actions.update]
+label = "Update"
+key = "u"
+run = ["ssh", "-t", "-o", "HostKeyAlias={name}", "{user}@{ip}", "bin/update"]
+wait_port = 22
+pause = true        # keep the output on screen until Enter is pressed
+
+# [actions.export]
+# label = "Export to backups"
+# run = ["/path/to/vm-export", "--outdir", "/mnt/backups", "{name}"]
+# when = "stopped"  # or "running", "any"
+# confirm = true
+# pause = true
+
+# Other values for some VMs, by name. * and ? are wildcards.
+# [[vm]]
+# match = "db*"
+# vars = { user = "postgres" }
+# viewer_screen = "DP-2"      # "" for a window

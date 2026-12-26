@@ -1,0 +1,12 @@
+# virtty never deletes anything (docs/BLUEPRINT.md). Do not remove entries.
+disallowed-methods = [
+    { path = "virt::domain::Domain::undefine", reason = "virtty never deletes VMs" },
+    { path = "virt::domain::Domain::undefine_flags", reason = "virtty never deletes VMs" },
+    { path = "virt::storage_vol::StorageVol::delete", reason = "virtty never deletes disks" },
+    { path = "virt::storage_vol::StorageVol::wipe", reason = "virtty never deletes disks" },
+    { path = "virt::storage_pool::StoragePool::delete", reason = "virtty never deletes storage" },
+    { path = "virt::storage_pool::StoragePool::undefine", reason = "virtty never deletes storage" },
+    { path = "virt::storage_vol::StorageVol::wipe_pattern", reason = "virtty never deletes disks" },
+    { path = "virt::domain_snapshot::DomainSnapshot::delete", reason = "virtty never deletes snapshots" },
+    { path = "virt::network::Network::undefine", reason = "virtty never deletes networks" },
+]

@@ -1,0 +1,40 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: sudo apt-get update && sudo apt-get install --yes libvirt-dev pkg-config shellcheck
+      - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy
+      - run: cargo +stable fmt --check
+      # Also enforces that virtty never calls libvirt's delete functions (clippy.toml).
+      - run: cargo +stable clippy --locked --all-targets -- -D warnings
+      # Uses libvirt's built-in fake hypervisor; no real one is needed.
+      - run: cargo +stable test --locked
+      - run: shellcheck quickstart.sh
+
+  oldest-rust:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: sudo apt-get update && sudo apt-get install --yes libvirt-dev pkg-config
+      - name: Check with the rust-version from Cargo.toml
+        run: |
+          version=$(sed -n 's/^rust-version = "\(.*\)"/\1/p' Cargo.toml)
+          rustup toolchain install "$version" --profile minimal
+          cargo "+$version" check --locked
+
+  packages:
+    uses: ./.github/workflows/packages.yml

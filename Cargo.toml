@@ -1,0 +1,63 @@
+[package]
+name = "virtty"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+description = "A terminal UI for everyday work with libvirt VMs"
+license = "MIT"
+repository = "https://github.com/arturormk/virtty"
+readme = "README.md"
+keywords = ["libvirt", "kvm", "vm", "tui", "terminal"]
+categories = ["command-line-utilities", "virtualization"]
+
+[dependencies]
+anyhow = "1.0"
+clap = { version = "4.5", features = ["derive"] }
+indexmap = { version = "2", features = ["serde"] }
+ratatui = "0.30"
+roxmltree = "0.21"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+signal-hook = "0.3"
+toml = { version = "1.1", features = ["preserve_order"] }
+virt = "0.5"
+wayland-client = "0.31"
+
+[profile.release]
+strip = true
+
+[package.metadata.deb]
+maintainer = "Arturo"
+section = "admin"
+extended-description = """
+See which libvirt VMs are running and at which address, start and stop
+them, open their viewer or serial console, and run your own actions on
+them, such as SSH. virtty never deletes a VM."""
+depends = "$auto, iproute2"
+recommends = "virt-viewer, libvirt-clients, openssh-client"
+assets = [
+    ["target/release/virtty", "usr/bin/", "755"],
+    ["config.example.toml", "usr/share/doc/virtty/", "644"],
+    ["README.md", "usr/share/doc/virtty/", "644"],
+]
+
+[package.metadata.generate-rpm]
+assets = [
+    { source = "target/release/virtty", dest = "/usr/bin/virtty", mode = "755" },
+    { source = "config.example.toml", dest = "/usr/share/doc/virtty/config.example.toml", mode = "644", doc = true },
+    { source = "README.md", dest = "/usr/share/doc/virtty/README.md", mode = "644", doc = true },
+    { source = "LICENSE", dest = "/usr/share/licenses/virtty/LICENSE", mode = "644" },
+]
+
+# What it requires is set in quickstart.sh, because it depends on the build machine.
+[package.metadata.generate-rpm.recommends]
+virt-viewer = "*"
+libvirt-client = "*"
+openssh-clients = "*"
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+disallowed_methods = "deny"

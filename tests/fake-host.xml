@@ -1,0 +1,9 @@
+<node>
+  <domain type='test'>
+    <name>fake</name>
+    <uuid>11111111-2222-3333-4444-555555555555</uuid>
+    <memory>1048576</memory>
+    <vcpu>1</vcpu>
+    <os><type>hvm</type></os>
+  </domain>
+</node>
