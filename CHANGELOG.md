@@ -4,7 +4,7 @@
 
 First release.
 
-- Live list of libvirt VMs with their state and IP address
+- Live list of libvirt VMs with their state and IP address, found without root even for bridged VMs
 - Start, shut down, reboot and force off
 - Graphical viewer, optionally in full screen on a chosen screen
 - Serial console

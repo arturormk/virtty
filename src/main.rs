@@ -78,7 +78,7 @@ fn main() -> Result<()> {
             for update in rx.try_iter() {
                 effects.extend(app.on_update(update));
             }
-            app.on_tick(Instant::now());
+            effects.extend(app.on_tick(Instant::now()));
             terminal.draw(|frame| ui::draw(frame, &app))?;
             if event::poll(Duration::from_millis(100))?
                 && let Event::Key(key) = event::read()?
@@ -94,9 +94,10 @@ fn main() -> Result<()> {
                     Effect::Viewer(viewer) => {
                         external::open_viewer(&app.uri, viewer, tx.clone());
                     }
-                    Effect::Wait { id, vm, port } => {
-                        ip::wait(app.uri.clone(), vm, port, id, tx.clone());
+                    Effect::Wait { id, vm, port, scan } => {
+                        ip::wait(app.uri.clone(), vm, port, scan, id, tx.clone());
                     }
+                    Effect::Sweep(bridges) => ip::sweep_unseen(&app.uri, bridges),
                     Effect::Scan(vm) => ip::scan(app.uri.clone(), vm, tx.clone()),
                     Effect::Run(launch) if launch.mode == Mode::Background => {
                         external::run_in_background(launch, tx.clone());

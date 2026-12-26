@@ -28,6 +28,14 @@ pub enum Connection {
 /// How long after a VM starts virtty says "finding…" rather than "-".
 const ADDRESS_PATIENCE: Duration = Duration::from_secs(60);
 
+/// When to scan for a running VM that still has no address, counted from its start. A VM
+/// that was already running gets the first one right after virtty opens.
+const SCAN_TIMES: [Duration; 3] = [
+    Duration::from_secs(5),
+    Duration::from_secs(20),
+    Duration::from_secs(50),
+];
+
 /// Something for the main loop to carry out.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Effect {
@@ -40,7 +48,11 @@ pub enum Effect {
         id: u64,
         vm: Target,
         port: Option<u16>,
+        /// Scan the network if the address is not known.
+        scan: bool,
     },
+    /// Look for VMs on these bridges without telling the user.
+    Sweep(Vec<String>),
     Scan(Target),
 }
 
@@ -71,6 +83,13 @@ pub enum Dialog {
     Confirm(String, Target),
     /// The action menu, with the selected line.
     Menu(usize),
+}
+
+/// Since when a VM has been running, and how often virtty has scanned for it.
+#[derive(Clone, Copy, Debug)]
+struct Running {
+    since: Instant,
+    scans: usize,
 }
 
 /// An action that is waiting for its VM.
@@ -109,7 +128,7 @@ pub struct App {
     pub waiting: Option<Waiting>,
     last_wait_id: u64,
     addresses: HashMap<String, Found>,
-    running_since: HashMap<String, Instant>,
+    running: HashMap<String, Running>,
     now: Instant,
     pending: HashMap<String, Pending>,
     vms: Vec<Vm>,
@@ -132,7 +151,7 @@ impl App {
             waiting: None,
             last_wait_id: 0,
             addresses: HashMap::new(),
-            running_since: HashMap::new(),
+            running: HashMap::new(),
             now: Instant::now(),
             pending: HashMap::new(),
             vms: Vec::new(),
@@ -172,7 +191,9 @@ impl App {
                 self.error(&vm, &error);
             }
             Update::Info(text) => self.message = Some(Message::Info(text)),
-            Update::Addresses(addresses) => self.addresses = addresses,
+            // An address can drop out of the ARP table while the VM still has it, so keep
+            // the last one until the VM stops or a new one turns up.
+            Update::Addresses(addresses) => self.addresses.extend(addresses),
             Update::Scanned(vm, Ok(Some(found))) => {
                 self.message = Some(Message::Info(format!("{} is at {}", vm.name, found.addr)));
                 self.addresses.insert(vm.uuid, found);
@@ -197,16 +218,46 @@ impl App {
 
     fn track_running(&mut self) {
         let now = Instant::now();
-        let mut since = std::mem::take(&mut self.running_since);
-        self.running_since = self
+        let mut before = std::mem::take(&mut self.running);
+        self.running = self
             .vms
             .iter()
             .filter(|vm| vm.state == State::Running)
             .map(|vm| {
-                let start = since.remove(&vm.uuid).unwrap_or(now);
-                (vm.uuid.clone(), start)
+                let running = before.remove(&vm.uuid).unwrap_or(Running {
+                    since: now,
+                    scans: 0,
+                });
+                (vm.uuid.clone(), running)
             })
             .collect();
+        self.addresses
+            .retain(|uuid, _| self.vms.iter().any(|vm| &vm.uuid == uuid && !is_off(vm)));
+    }
+
+    /// The bridges of all VMs for which a scan is due. One scan serves them all.
+    fn due_scans(&mut self) -> Option<Effect> {
+        if !self.config.auto_scan() || self.connection != Connection::Connected {
+            return None;
+        }
+        let mut bridges = Vec::new();
+        for vm in &self.vms {
+            let Some(running) = self.running.get_mut(&vm.uuid) else {
+                continue;
+            };
+            let age = self.now.saturating_duration_since(running.since);
+            let due = SCAN_TIMES.iter().filter(|time| age >= **time).count();
+            if self.addresses.contains_key(&vm.uuid) || due <= running.scans {
+                continue;
+            }
+            running.scans = due;
+            for nic in &vm.hardware.nics {
+                bridges.extend(nic.host_device.clone());
+            }
+        }
+        bridges.sort();
+        bridges.dedup();
+        (!bridges.is_empty()).then_some(Effect::Sweep(bridges))
     }
 
     pub fn address(&self, vm: &Vm) -> Option<Found> {
@@ -219,10 +270,9 @@ impl App {
     /// The VM started recently, so its address may still turn up.
     pub fn is_finding_address(&self, vm: &Vm) -> bool {
         self.address(vm).is_none()
-            && self
-                .running_since
-                .get(&vm.uuid)
-                .is_some_and(|since| self.now.saturating_duration_since(*since) < ADDRESS_PATIENCE)
+            && self.running.get(&vm.uuid).is_some_and(|running| {
+                self.now.saturating_duration_since(running.since) < ADDRESS_PATIENCE
+            })
     }
 
     fn finish_stopping(&mut self) {
@@ -236,8 +286,8 @@ impl App {
         }
     }
 
-    /// Gives up waiting for guests that ignore a shutdown request.
-    pub fn on_tick(&mut self, now: Instant) {
+    /// Gives up waiting for guests that ignore a shutdown request, and starts scans.
+    pub fn on_tick(&mut self, now: Instant) -> Option<Effect> {
         self.now = now;
         for vm in &self.vms {
             if let Some(Pending::Stopping { since }) = self.pending.get(&vm.uuid)
@@ -250,6 +300,7 @@ impl App {
                 )));
             }
         }
+        self.due_scans()
     }
 
     pub fn pending(&self, vm: &Vm) -> Option<Pending> {
@@ -372,6 +423,7 @@ impl App {
             id: self.last_wait_id,
             vm: vm.clone(),
             port: action.wait_port,
+            scan: self.config.auto_scan(),
         };
         self.waiting = Some(Waiting {
             action,
@@ -868,6 +920,7 @@ pub mod tests {
             id: 1,
             vm: target("db"),
             port: Some(22),
+            scan: true,
         };
         assert_eq!(app.on_key(KeyCode::Enter.into()), Some(wait));
         // Moving on does not change which VM it is for.
@@ -961,6 +1014,63 @@ pub mod tests {
         ));
         assert_eq!(app.address(&on), Some(found));
         assert_eq!(app.address(&off), None);
+    }
+
+    fn found(uuids: &[&str]) -> Update {
+        let found = Found {
+            addr: addr(),
+            source: Source::Arp,
+        };
+        Update::Addresses(uuids.iter().map(|uuid| (uuid.to_string(), found)).collect())
+    }
+
+    fn after(seconds: u64) -> Instant {
+        Instant::now() + Duration::from_secs(seconds)
+    }
+
+    #[test]
+    fn scans_a_few_times_for_vms_without_an_address() {
+        let mut app = app();
+        let sweep = Some(Effect::Sweep(vec!["br0".into()]));
+        assert_eq!(app.on_tick(after(1)), None, "the normal lookup comes first");
+        assert_eq!(app.on_tick(after(6)), sweep, "one scan for both VMs");
+        assert_eq!(app.on_tick(after(7)), None);
+        app.on_update(found(&["uuid-db"]));
+        assert_eq!(app.on_tick(after(21)), sweep, "web is still missing");
+        app.on_update(found(&["uuid-web"]));
+        assert_eq!(app.on_tick(after(51)), None, "all are known");
+    }
+
+    #[test]
+    fn scanning_stops_and_starts_again_with_the_vm() {
+        let mut app = app();
+        assert!(app.on_tick(after(1000)).is_some());
+        assert_eq!(app.on_tick(after(2000)), None, "gave up");
+        let vms = |state| Update::Vms(vec![vm("db", state)]);
+        app.on_update(vms(State::ShutOff));
+        assert_eq!(app.on_tick(after(2001)), None, "off");
+        app.on_update(vms(State::Running));
+        assert!(app.on_tick(after(6)).is_some());
+    }
+
+    #[test]
+    fn scanning_can_be_turned_off() {
+        let mut app = app_with(&format!("auto_scan = false\n{ACTIONS}"));
+        assert_eq!(app.on_tick(after(6)), None);
+        let wait = press(&mut app, "h");
+        assert!(matches!(wait, Some(Effect::Wait { scan: false, .. })));
+    }
+
+    #[test]
+    fn an_address_lasts_until_the_vm_stops() {
+        let mut app = app();
+        let db = vm("db", State::Running);
+        app.on_update(found(&["uuid-db"]));
+        app.on_update(found(&[]));
+        assert!(app.address(&db).is_some());
+        app.on_update(Update::Vms(vec![vm("db", State::ShutOff)]));
+        app.on_update(Update::Vms(vec![db.clone()]));
+        assert_eq!(app.address(&db), None);
     }
 
     #[test]

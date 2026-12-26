@@ -10,6 +10,11 @@ default_action = "ssh"
 # Your screens' names: "gdctl show" (GNOME) or "xrandr --listmonitors".
 # viewer_screen = "DP-1"
 
+# A running VM without a known IP address makes virtty contact every address on the VM's
+# network, up to three times after it starts. Turn this off where scanning is not welcome;
+# the R key still scans.
+# auto_scan = false
+
 # Runs before the viewer opens. This one lets virt-viewer capture keyboard shortcuts
 # in GNOME without asking.
 # before_viewer = ["busctl", "--user", "call",

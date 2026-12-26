@@ -75,7 +75,7 @@ the `libvirt` group.
 | `X` | Force off, after a confirmation |
 | `v` / `c` | Viewer / serial console (leave the console with `Ctrl-]`) |
 | `a` | Menu of your actions |
-| `R` | Scan the VM's network for its IP address |
+| `R` | Scan the VM's network for its IP address now |
 | `/` | Filter by name |
 | `?` / `q` | Help / quit |
 
@@ -138,8 +138,12 @@ accept it once, and a new IP address causes no warnings later.
 ## Finding the IP address
 
 virtty asks the QEMU guest agent, then libvirt's DHCP leases, then the host's ARP table,
-and shows which of them answered. If a VM on a bridge stays without an address, `R`
-contacts every address on that network so that the VM shows up. This needs no root.
+and shows which of them answered.
+
+A VM on a bridge can be missing from all three. virtty then scans for it: it contacts every
+address on the VM's network, up to three times after the VM starts, and again when an action
+needs the address. This does the job of `arp-scan` without root. Set `auto_scan = false` to
+scan only when you press `R`. Networks larger than /23 are never scanned.
 
 ## Remote hosts
 

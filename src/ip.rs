@@ -18,6 +18,8 @@ use crate::libvirt::{Hardware, Target, Update, describe, parse_hardware};
 const LOOKUP_INTERVAL: Duration = Duration::from_secs(3);
 /// How long an action waits for a VM's address or port.
 const WAIT_LIMIT: Duration = Duration::from_secs(60);
+/// How often an action that waits for an address scans for it.
+const SWEEP_INTERVAL: Duration = Duration::from_secs(10);
 /// The kernel's table holds 1024 entries by default; a /23 has 510 addresses.
 const LARGEST_SCAN: u8 = 23;
 
@@ -191,20 +193,33 @@ fn ip_command<T: for<'a> Deserialize<'a>>(args: &[&str]) -> Result<T> {
 }
 
 /// Waits for the VM's address and, if given, for a port to accept connections.
-pub fn wait(uri: String, vm: Target, port: Option<u16>, id: u64, tx: Sender<Update>) {
+/// With `scan`, looks for the VM on its network if its address is not known.
+pub fn wait(uri: String, vm: Target, port: Option<u16>, scan: bool, id: u64, tx: Sender<Update>) {
     thread::spawn(move || {
-        let result = wait_for(&uri, &vm, port).map_err(|error| describe(&error));
+        let result = wait_for(&uri, &vm, port, scan).map_err(|error| describe(&error));
         let _ = tx.send(Update::Waited(id, result));
     });
 }
 
-fn wait_for(uri: &str, vm: &Target, port: Option<u16>) -> Result<IpAddr> {
+fn wait_for(uri: &str, vm: &Target, port: Option<u16>, scan: bool) -> Result<IpAddr> {
     let conn = Connect::open(Some(uri))?;
     let domain = conn.lookup_domain_by_uuid_string(&vm.uuid)?;
     let deadline = Instant::now() + WAIT_LIMIT;
+    let mut last_sweep: Option<Instant> = None;
     loop {
         ensure!(domain.is_active()?, "is not running");
         let found = find(&domain, &neighbours()?)?;
+        if found.is_none()
+            && scan
+            && is_local(uri)
+            && last_sweep.is_none_or(|time| time.elapsed() >= SWEEP_INTERVAL)
+        {
+            last_sweep = Some(Instant::now());
+            for device in host_devices(&domain)? {
+                // If this fails, the address may still turn up in another way.
+                let _ = sweep(&device);
+            }
+        }
         match (found, port) {
             (Some(found), None) => return Ok(found.addr),
             (Some(found), Some(port)) if accepts(found.addr, port) => return Ok(found.addr),
@@ -238,18 +253,14 @@ pub fn scan(uri: String, vm: Target, tx: Sender<Update>) {
 fn scan_for(uri: &str, vm: &Target) -> Result<Option<Found>> {
     let conn = Connect::open(Some(uri))?;
     let domain = conn.lookup_domain_by_uuid_string(&vm.uuid)?;
-    let hardware = parse_hardware(&domain.xml_desc(0)?)?;
-    let devices: Vec<_> = hardware
-        .nics
-        .iter()
-        .filter_map(|nic| nic.host_device.as_deref())
-        .collect();
+    ensure!(is_local(uri), "can only be scanned for on its own host");
+    let devices = host_devices(&domain)?;
     ensure!(
         !devices.is_empty(),
         "is not on a network this host can scan"
     );
     for device in devices {
-        sweep(device)?;
+        sweep(&device)?;
     }
     for _ in 0..6 {
         thread::sleep(Duration::from_millis(500));
@@ -258,6 +269,34 @@ fn scan_for(uri: &str, vm: &Target) -> Result<Option<Found>> {
         }
     }
     Ok(None)
+}
+
+/// Scans without reporting anything; `spawn` notices what turns up.
+pub fn sweep_unseen(uri: &str, devices: Vec<String>) {
+    if is_local(uri) {
+        thread::spawn(move || {
+            for device in devices {
+                let _ = sweep(&device);
+            }
+        });
+    }
+}
+
+/// Whether the hypervisor runs on this machine: `qemu:///system`, but not
+/// `qemu+ssh://host/system`. Another host's bridges cannot be scanned from here.
+fn is_local(uri: &str) -> bool {
+    uri.split_once("://")
+        .is_some_and(|(_, rest)| rest.starts_with('/'))
+}
+
+/// The bridges or other devices on this host that a VM is attached to.
+fn host_devices(domain: &Domain) -> Result<Vec<String>> {
+    let hardware = parse_hardware(&domain.xml_desc(0)?)?;
+    Ok(hardware
+        .nics
+        .into_iter()
+        .filter_map(|nic| nic.host_device)
+        .collect())
 }
 
 fn sweep(device: &str) -> Result<()> {
@@ -374,6 +413,12 @@ mod tests {
     fn mac_case_does_not_matter() {
         let entry = entry("10.0.0.1", "br0", &MAC.to_uppercase(), "STALE", 1);
         assert!(pick(&format!("[{entry}]")).is_some());
+    }
+
+    #[test]
+    fn only_local_hypervisors_are_scanned() {
+        assert!(is_local("qemu:///system") && is_local("qemu:///session"));
+        assert!(!is_local("qemu+ssh://me@host/system") && !is_local("qemu://host/system"));
     }
 
     #[test]

@@ -24,6 +24,7 @@ pub struct Config {
     pub default_action: Option<String>,
     pub before_viewer: Vec<String>,
     viewer_screen: Option<String>,
+    auto_scan: Option<bool>,
     vars: BTreeMap<String, String>,
     pub actions: IndexMap<String, Action>,
     vm: Vec<VmRule>,
@@ -176,6 +177,11 @@ impl Config {
             );
         }
         Ok(())
+    }
+
+    /// Scan the network by itself for running VMs without a known address.
+    pub fn auto_scan(&self) -> bool {
+        self.auto_scan.unwrap_or(true)
     }
 
     /// The vars for one VM. Later `[[vm]]` rules win over earlier ones.

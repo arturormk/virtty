@@ -162,10 +162,12 @@ Sources are tried in order, and the details pane says which one answered:
 1. **QEMU guest agent**, if the VM has its channel and the agent is responding.
 2. **libvirt DHCP leases**, for VMs on a libvirt-managed network.
 3. **The host's ARP table** (`ip -j neigh`), matched by MAC address.
-4. **A scan of the VM's network**, only when you press `R`, because it contacts every
-   address there. virtty sends each one a tiny packet, which makes the kernel ask who has
-   it; step 3 then finds the answer. This does the job of `sudo arp-scan` without root. It
-   needs the host to have an address on that bridge, and a network of /23 or smaller.
+4. **A scan of the VM's network.** virtty sends every address there a tiny packet, which
+   makes the kernel ask who has it; step 3 then finds the answer. This does the job of
+   `sudo arp-scan` without root. It needs the host to have an address on that bridge, and a
+   network of /23 or smaller. It happens by itself 5, 20 and 50 seconds after a VM without
+   an address starts (one scan serves all VMs on a bridge), when an action waits for an
+   address, and on `R`. `auto_scan = false` leaves only `R`. Remote hosts are never scanned.
 
 On the machine this was designed on, all three VMs use a host bridge and none has a
 guest agent channel, so step 3 does the real work and has to be good:
