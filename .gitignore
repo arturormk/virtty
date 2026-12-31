@@ -1,3 +1,5 @@
 /target
 # The original scripts, kept only locally.
 /__refs
+# Private working material.
+/__stuff/
